@@ -146,7 +146,8 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
     private void initViews() {
         // Mode Switcher
-        modeToggleGroup = findViewById(R.id.modeToggleGroup);\n        btnOpenLiveCamera = findViewById(R.id.btnOpenLiveCamera);
+        modeToggleGroup = findViewById(R.id.modeToggleGroup);
+        btnOpenLiveCamera = findViewById(R.id.btnOpenLiveCamera);
         btnModeStandard = findViewById(R.id.btnModeStandard);
         btnModeLibrary = findViewById(R.id.btnModeLibrary);
         standardSwapContainer = findViewById(R.id.standardSwapContainer);
@@ -341,11 +342,18 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                 e.printStackTrace();
                 runOnUiThread(() -> {
                     hideOverlay();
-                    showError("Failed to load models.\n\n" +
-                        "Please check:\n" +
-                        "1. Internet connection is active\n" +
-                        "2. At least 800MB free storage\n" +
-                        "3. Firewall allows connections to HuggingFace\n\n" +
+                    showError("Failed to load models.
+
+" +
+                        "Please check:
+" +
+                        "1. Internet connection is active
+" +
+                        "2. At least 800MB free storage
+" +
+                        "3. Firewall allows connections to HuggingFace
+
+" +
                         "Error: " + e.getMessage());
                 });
             }
@@ -362,7 +370,9 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     }
 
     private void setupListeners() {
-        btnOpenLiveCamera.setOnClickListener(v -> startActivity(new Intent(this, LiveCameraActivity.class)));\n\n        // Mode Switcher Listener
+        btnOpenLiveCamera.setOnClickListener(v -> startActivity(new Intent(this, LiveCameraActivity.class)));
+
+        // Mode Switcher Listener
         modeToggleGroup.addOnButtonCheckedListener((group, checkedId, isChecked) -> {
             if (!isChecked) return;
             if (checkedId == R.id.btnModeStandard) {
