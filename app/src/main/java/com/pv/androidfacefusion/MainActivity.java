@@ -342,18 +342,11 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
                 e.printStackTrace();
                 runOnUiThread(() -> {
                     hideOverlay();
-                    showError("Failed to load models.
-
-" +
-                        "Please check:
-" +
-                        "1. Internet connection is active
-" +
-                        "2. At least 800MB free storage
-" +
-                        "3. Firewall allows connections to HuggingFace
-
-" +
+                    showError("Failed to load models.\n\n" +
+                        "Please check:\n" +
+                        "1. Internet connection is active\n" +
+                        "2. At least 800MB free storage\n" +
+                        "3. Firewall allows connections to HuggingFace\n\n" +
                         "Error: " + e.getMessage());
                 });
             }
