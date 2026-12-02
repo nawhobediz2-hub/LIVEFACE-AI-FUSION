@@ -55,7 +55,7 @@
 
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Mode Selector Switcher -->
+            <com.google.android.material.button.MaterialButton\n                android:id="@+id/btnOpenLiveCamera"\n                android:layout_width="match_parent"\n                android:layout_height="wrap_content"\n                android:text="Open Live Camera & Face Tracking"\n                android:layout_marginTop="12dp"\n                app:layout_constraintTop_toBottomOf="@id/btnOpenLiveCamera"\n                app:layout_constraintStart_toStartOf="parent"\n                app:layout_constraintEnd_toEndOf="parent" />\n\n            <!-- Mode Selector Switcher -->
             <com.google.android.material.button.MaterialButtonToggleGroup
                 android:id="@+id/modeToggleGroup"
                 android:layout_width="match_parent"
