@@ -72,7 +72,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
     // Mode Switcher Views
     private MaterialButtonToggleGroup modeToggleGroup;
-    private MaterialButton btnModeStandard, btnModeLibrary;
+    private MaterialButton btnModeStandard, btnModeLibrary, btnOpenLiveCamera;
     private LinearLayout standardSwapContainer, librarySwapContainer;
 
     // Standard Swap Views
@@ -146,7 +146,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
 
     private void initViews() {
         // Mode Switcher
-        modeToggleGroup = findViewById(R.id.modeToggleGroup);
+        modeToggleGroup = findViewById(R.id.modeToggleGroup);\n        btnOpenLiveCamera = findViewById(R.id.btnOpenLiveCamera);
         btnModeStandard = findViewById(R.id.btnModeStandard);
         btnModeLibrary = findViewById(R.id.btnModeLibrary);
         standardSwapContainer = findViewById(R.id.standardSwapContainer);
@@ -362,7 +362,7 @@ public class MainActivity extends AppCompatActivity implements SavedFacesAdapter
     }
 
     private void setupListeners() {
-        // Mode Switcher Listener
+        btnOpenLiveCamera.setOnClickListener(v -> startActivity(new Intent(this, LiveCameraActivity.class)));\n\n        // Mode Switcher Listener
         modeToggleGroup.addOnButtonCheckedListener((group, checkedId, isChecked) -> {
             if (!isChecked) return;
             if (checkedId == R.id.btnModeStandard) {
