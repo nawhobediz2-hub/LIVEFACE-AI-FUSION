@@ -1,6 +1,7 @@
 package com.pv.androidfacefusion;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -85,6 +86,7 @@ public class LiveCameraActivity extends AppCompatActivity {
         else statusText.setText("Camera permission is required for live tracking.");
     }
 
+    @SuppressLint("UnsafeOptInUsageError")
     private void startCamera() {
         ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(this);
         future.addListener(() -> {
