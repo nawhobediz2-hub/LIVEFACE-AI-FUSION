@@ -37,7 +37,7 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Face Fusion"
+                        android:text="LIVEFACE AI"
                         android:textSize="24sp"
                         android:textStyle="bold"
                         android:textColor="?attr/colorPrimary"
@@ -46,7 +46,7 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Swap faces between images using AI"
+                        android:text="AI face tools and live camera tracking"
                         android:textSize="14sp"
                         android:gravity="center"
                         android:layout_marginTop="4dp" />
@@ -59,7 +59,7 @@
                 android:id="@+id/btnOpenLiveCamera"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Open Live Camera & Face Tracking"
+                android:text="Open Live Camera &amp; Face Tracking"
                 android:layout_marginTop="12dp"
                 app:layout_constraintTop_toBottomOf="@id/titleCard"
                 app:layout_constraintStart_toStartOf="parent"
@@ -283,7 +283,7 @@
 
             </LinearLayout>
 
-            <!-- Mode 2: Face Library & Multi-Face Mapping View Container -->
+            <!-- Mode 2: Face Library &amp; Multi-Face Mapping View Container -->
             <LinearLayout
                 android:id="@+id/librarySwapContainer"
                 android:layout_width="match_parent"
@@ -358,7 +358,7 @@
 
                 </com.google.android.material.card.MaterialCardView>
 
-                <!-- Library Target Image & Face Mapping Card -->
+                <!-- Library Target Image &amp; Face Mapping Card -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/libraryTargetCard"
                     android:layout_width="match_parent"
