@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.View;
 import android.widget.ImageView;
 import android.widget.TextView;
@@ -35,6 +36,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class LiveCameraActivity extends AppCompatActivity {
+    private static final long METRICS_INTERVAL_MS = 1000L;
+
     private PreviewView previewView;
     private FaceTrackingOverlay trackingOverlay;
     private TextView statusText;
@@ -43,6 +46,11 @@ public class LiveCameraActivity extends AppCompatActivity {
     private com.google.mlkit.vision.face.FaceDetector detector;
     private ActivityResultLauncher<String> photoPicker;
     private volatile boolean processing = false;
+
+    // Updated only by the single camera analysis executor.
+    private long metricsWindowStartMs;
+    private int framesInWindow;
+    private long inferenceTimeTotalMs;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -54,6 +62,7 @@ public class LiveCameraActivity extends AppCompatActivity {
         MaterialButton choose = findViewById(R.id.chooseReference);
         MaterialButton back = findViewById(R.id.liveBack);
         cameraExecutor = Executors.newSingleThreadExecutor();
+        metricsWindowStartMs = SystemClock.elapsedRealtime();
 
         FaceDetectorOptions options = new FaceDetectorOptions.Builder()
                 .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
@@ -67,7 +76,13 @@ public class LiveCameraActivity extends AppCompatActivity {
             if (uri == null) return;
             try (InputStream in = getContentResolver().openInputStream(uri)) {
                 Bitmap bitmap = BitmapFactory.decodeStream(in);
-                if (bitmap != null) referenceThumb.setImageBitmap(bitmap);
+                if (bitmap != null) {
+                    Bitmap previous = referenceThumb.getDrawable() instanceof android.graphics.drawable.BitmapDrawable
+                            ? ((android.graphics.drawable.BitmapDrawable) referenceThumb.getDrawable()).getBitmap()
+                            : null;
+                    referenceThumb.setImageBitmap(bitmap);
+                    if (previous != null && previous != bitmap && !previous.isRecycled()) previous.recycle();
+                }
             } catch (Exception e) {
                 Toast.makeText(this, "Could not open that photo", Toast.LENGTH_SHORT).show();
             }
@@ -100,22 +115,32 @@ public class LiveCameraActivity extends AppCompatActivity {
                 analysis.setAnalyzer(cameraExecutor, imageProxy -> {
                     if (processing) { imageProxy.close(); return; }
                     if (imageProxy.getImage() == null) { imageProxy.close(); return; }
+
+                    // Capture all proxy metadata before async inference; the proxy is closed on completion.
+                    final int frameWidth = imageProxy.getWidth();
+                    final int frameHeight = imageProxy.getHeight();
+                    final int rotation = imageProxy.getImageInfo().getRotationDegrees();
+                    final long inferenceStartMs = SystemClock.elapsedRealtime();
                     processing = true;
-                    InputImage image = InputImage.fromMediaImage(imageProxy.getImage(), imageProxy.getImageInfo().getRotationDegrees());
-                    detector.process(image)
-                            .addOnSuccessListener(faces -> runOnUiThread(() -> {
-                                List<FaceTrackingOverlay.FaceMark> marks = new ArrayList<>();
-                                for (Face face : faces) {
-                                    marks.add(new FaceTrackingOverlay.FaceMark(face.getBoundingBox(),
-                                            face.getSmilingProbability(), face.getLeftEyeOpenProbability(),
-                                            face.getRightEyeOpenProbability(), face.getHeadEulerAngleY()));
-                                }
-                                trackingOverlay.setFaces(marks, imageProxy.getWidth(), imageProxy.getHeight());
-                                statusText.setText(faces.isEmpty() ? "Looking for a face…" :
-                                        faces.size() + " face tracked • live landmarks active");
-                            }))
-                            .addOnFailureListener(e -> runOnUiThread(() -> statusText.setText("Face tracking error: " + e.getMessage())))
-                            .addOnCompleteListener(task -> { processing = false; imageProxy.close(); });
+
+                    try {
+                        InputImage image = InputImage.fromMediaImage(imageProxy.getImage(), rotation);
+                        detector.process(image)
+                                .addOnSuccessListener(faces -> {
+                                    long inferenceMs = SystemClock.elapsedRealtime() - inferenceStartMs;
+                                    updatePerformanceMetrics(faces.size(), inferenceMs, frameWidth, frameHeight, faces);
+                                })
+                                .addOnFailureListener(e -> runOnUiThread(() ->
+                                        statusText.setText("Face tracking error: " + e.getMessage())))
+                                .addOnCompleteListener(task -> {
+                                    processing = false;
+                                    imageProxy.close();
+                                });
+                    } catch (Exception e) {
+                        processing = false;
+                        imageProxy.close();
+                        runOnUiThread(() -> statusText.setText("Camera frame error: " + e.getMessage()));
+                    }
                 });
                 provider.unbindAll();
                 provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, preview, analysis);
@@ -125,9 +150,43 @@ public class LiveCameraActivity extends AppCompatActivity {
         }, ContextCompat.getMainExecutor(this));
     }
 
+    private void updatePerformanceMetrics(int faceCount, long inferenceMs, int frameWidth,
+                                          int frameHeight, List<Face> faces) {
+        framesInWindow++;
+        inferenceTimeTotalMs += inferenceMs;
+        long now = SystemClock.elapsedRealtime();
+        long elapsed = now - metricsWindowStartMs;
+        if (elapsed < METRICS_INTERVAL_MS) return;
+
+        final float fps = framesInWindow * 1000f / Math.max(1L, elapsed);
+        final long averageInferenceMs = inferenceTimeTotalMs / Math.max(1, framesInWindow);
+        final String status = faceCount == 0 ? "Looking for a face…" : faceCount + " face(s) tracked";
+        final List<FaceTrackingOverlay.FaceMark> marks = new ArrayList<>();
+        for (Face face : faces) {
+            marks.add(new FaceTrackingOverlay.FaceMark(face.getBoundingBox(),
+                    face.getSmilingProbability(), face.getLeftEyeOpenProbability(),
+                    face.getRightEyeOpenProbability(), face.getHeadEulerAngleY()));
+        }
+
+        framesInWindow = 0;
+        inferenceTimeTotalMs = 0L;
+        metricsWindowStartMs = now;
+
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            trackingOverlay.setFaces(marks, frameWidth, frameHeight);
+            statusText.setText(status + " • " + String.format(java.util.Locale.US,
+                    "%.1f FPS • %d ms avg", fps, averageInferenceMs));
+        });
+    }
+
     @Override protected void onDestroy() {
         super.onDestroy();
         if (detector != null) detector.close();
         if (cameraExecutor != null) cameraExecutor.shutdown();
+        if (referenceThumb != null && referenceThumb.getDrawable() instanceof android.graphics.drawable.BitmapDrawable) {
+            Bitmap bitmap = ((android.graphics.drawable.BitmapDrawable) referenceThumb.getDrawable()).getBitmap();
+            if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
+        }
     }
 }
