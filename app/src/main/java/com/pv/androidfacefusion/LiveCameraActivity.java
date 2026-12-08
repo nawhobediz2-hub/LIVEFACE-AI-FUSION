@@ -128,7 +128,8 @@ public class LiveCameraActivity extends AppCompatActivity {
                         });
                         return;
                     }
-                    detector.process(image)
+                    try {
+                        detector.process(image)
                             .addOnSuccessListener(faces -> {
                                 if (destroyed) return;
                                 runOnUiThread(() -> {
@@ -150,6 +151,12 @@ public class LiveCameraActivity extends AppCompatActivity {
                                 });
                             })
                             .addOnCompleteListener(task -> finishFrame(imageProxy));
+                    } catch (RuntimeException detectorError) {
+                        finishFrame(imageProxy);
+                        if (!destroyed) runOnUiThread(() -> {
+                            if (!isFinishing() && !isDestroyed()) statusText.setText("Could not start face analysis: " + detectorError.getMessage());
+                        });
+                    }
                 });
                 provider.unbindAll();
                 provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, preview, analysis);
