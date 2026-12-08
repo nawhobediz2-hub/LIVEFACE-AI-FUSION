@@ -118,6 +118,10 @@ public class LiveCameraActivity extends AppCompatActivity {
                     if (imageProxy.getImage() == null) { imageProxy.close(); return; }
                     processing = true;
                     activeFrames.incrementAndGet();
+                    // Snapshot proxy metadata before asynchronous ML Kit work; the proxy is
+                    // closed in the completion listener and must not be read afterward.
+                    final int frameWidth = imageProxy.getWidth();
+                    final int frameHeight = imageProxy.getHeight();
                     final InputImage image;
                     try {
                         image = InputImage.fromMediaImage(imageProxy.getImage(), imageProxy.getImageInfo().getRotationDegrees());
@@ -140,7 +144,7 @@ public class LiveCameraActivity extends AppCompatActivity {
                                             face.getSmilingProbability(), face.getLeftEyeOpenProbability(),
                                             face.getRightEyeOpenProbability(), face.getHeadEulerAngleY()));
                                 }
-                                trackingOverlay.setFaces(marks, imageProxy.getWidth(), imageProxy.getHeight());
+                                trackingOverlay.setFaces(marks, frameWidth, frameHeight);
                                 statusText.setText(faces.isEmpty() ? "Looking for a face…" :
                                         faces.size() + " face tracked • live landmarks active");
                             });
