@@ -46,14 +46,18 @@ public class LiveCameraActivity extends AppCompatActivity {
     private ActivityResultLauncher<String> photoPicker;
     private volatile boolean processing = false;
     private volatile boolean destroyed = false;
+    private final Object frameLifecycleLock = new Object();
+    private boolean acceptingFrames = true;
     private final AtomicInteger activeFrames = new AtomicInteger(0);
     private final AtomicBoolean detectorClosed = new AtomicBoolean(false);
 
     private void finishFrame(androidx.camera.core.ImageProxy imageProxy) {
         imageProxy.close();
-        processing = false;
-        if (destroyed && activeFrames.decrementAndGet() == 0) closeDetectorOnce();
-        else if (!destroyed) activeFrames.decrementAndGet();
+        synchronized (frameLifecycleLock) {
+            processing = false;
+            int remaining = activeFrames.decrementAndGet();
+            if (!acceptingFrames && remaining == 0) closeDetectorOnce();
+        }
     }
 
     private void closeDetectorOnce() {
@@ -114,10 +118,15 @@ public class LiveCameraActivity extends AppCompatActivity {
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build();
                 analysis.setAnalyzer(cameraExecutor, imageProxy -> {
-                    if (destroyed || processing) { imageProxy.close(); return; }
                     if (imageProxy.getImage() == null) { imageProxy.close(); return; }
-                    processing = true;
-                    activeFrames.incrementAndGet();
+                    synchronized (frameLifecycleLock) {
+                        if (!acceptingFrames || processing) {
+                            imageProxy.close();
+                            return;
+                        }
+                        processing = true;
+                        activeFrames.incrementAndGet();
+                    }
                     // Snapshot proxy metadata before asynchronous ML Kit work; the proxy is
                     // closed in the completion listener and must not be read afterward.
                     final int frameWidth = imageProxy.getWidth();
@@ -171,9 +180,12 @@ public class LiveCameraActivity extends AppCompatActivity {
     }
 
     @Override protected void onDestroy() {
-        destroyed = true;
+        synchronized (frameLifecycleLock) {
+            acceptingFrames = false;
+            destroyed = true;
+            if (activeFrames.get() == 0) closeDetectorOnce();
+        }
         if (cameraExecutor != null) cameraExecutor.shutdown();
-        if (activeFrames.get() == 0) closeDetectorOnce();
         super.onDestroy();
     }
 }
