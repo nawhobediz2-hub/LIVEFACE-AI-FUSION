@@ -112,6 +112,9 @@ public class LiveCameraActivity extends AppCompatActivity {
         future.addListener(() -> {
             try {
                 ProcessCameraProvider provider = future.get();
+                // The provider future may complete after this Activity has been destroyed.
+                // Do not create or bind camera use cases for a dead lifecycle.
+                if (destroyed || isFinishing() || isDestroyed()) return;
                 Preview preview = new Preview.Builder().build();
                 preview.setSurfaceProvider(previewView.getSurfaceProvider());
                 ImageAnalysis analysis = new ImageAnalysis.Builder()
@@ -171,10 +174,16 @@ public class LiveCameraActivity extends AppCompatActivity {
                         });
                     }
                 });
+                if (destroyed || isFinishing() || isDestroyed()) {
+                    analysis.clearAnalyzer();
+                    return;
+                }
                 provider.unbindAll();
                 provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, preview, analysis);
             } catch (Exception e) {
-                statusText.setText("Could not start camera: " + e.getMessage());
+                if (!destroyed && !isFinishing() && !isDestroyed()) {
+                    statusText.setText("Could not start camera: " + e.getMessage());
+                }
             }
         }, ContextCompat.getMainExecutor(this));
     }
