@@ -33,6 +33,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class LiveCameraActivity extends AppCompatActivity {
     private PreviewView previewView;
@@ -43,6 +45,24 @@ public class LiveCameraActivity extends AppCompatActivity {
     private com.google.mlkit.vision.face.FaceDetector detector;
     private ActivityResultLauncher<String> photoPicker;
     private volatile boolean processing = false;
+    private volatile boolean destroyed = false;
+    private final Object frameLifecycleLock = new Object();
+    private boolean acceptingFrames = true;
+    private final AtomicInteger activeFrames = new AtomicInteger(0);
+    private final AtomicBoolean detectorClosed = new AtomicBoolean(false);
+
+    private void finishFrame(androidx.camera.core.ImageProxy imageProxy) {
+        imageProxy.close();
+        synchronized (frameLifecycleLock) {
+            processing = false;
+            int remaining = activeFrames.decrementAndGet();
+            if (!acceptingFrames && remaining == 0) closeDetectorOnce();
+        }
+    }
+
+    private void closeDetectorOnce() {
+        if (detector != null && detectorClosed.compareAndSet(false, true)) detector.close();
+    }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -92,42 +112,89 @@ public class LiveCameraActivity extends AppCompatActivity {
         future.addListener(() -> {
             try {
                 ProcessCameraProvider provider = future.get();
+                // The provider future may complete after this Activity has been destroyed.
+                // Do not create or bind camera use cases for a dead lifecycle.
+                if (destroyed || isFinishing() || isDestroyed()) return;
                 Preview preview = new Preview.Builder().build();
                 preview.setSurfaceProvider(previewView.getSurfaceProvider());
                 ImageAnalysis analysis = new ImageAnalysis.Builder()
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build();
                 analysis.setAnalyzer(cameraExecutor, imageProxy -> {
-                    if (processing) { imageProxy.close(); return; }
                     if (imageProxy.getImage() == null) { imageProxy.close(); return; }
-                    processing = true;
-                    InputImage image = InputImage.fromMediaImage(imageProxy.getImage(), imageProxy.getImageInfo().getRotationDegrees());
-                    detector.process(image)
-                            .addOnSuccessListener(faces -> runOnUiThread(() -> {
+                    synchronized (frameLifecycleLock) {
+                        if (!acceptingFrames || processing) {
+                            imageProxy.close();
+                            return;
+                        }
+                        processing = true;
+                        activeFrames.incrementAndGet();
+                    }
+                    // Snapshot proxy metadata before asynchronous ML Kit work; the proxy is
+                    // closed in the completion listener and must not be read afterward.
+                    final int frameWidth = imageProxy.getWidth();
+                    final int frameHeight = imageProxy.getHeight();
+                    final InputImage image;
+                    try {
+                        image = InputImage.fromMediaImage(imageProxy.getImage(), imageProxy.getImageInfo().getRotationDegrees());
+                    } catch (RuntimeException frameError) {
+                        finishFrame(imageProxy);
+                        if (!destroyed) runOnUiThread(() -> {
+                            if (!isFinishing() && !isDestroyed()) statusText.setText("Could not prepare camera frame: " + frameError.getMessage());
+                        });
+                        return;
+                    }
+                    try {
+                        detector.process(image)
+                            .addOnSuccessListener(faces -> {
+                                if (destroyed) return;
+                                runOnUiThread(() -> {
+                                if (isFinishing() || isDestroyed()) return;
                                 List<FaceTrackingOverlay.FaceMark> marks = new ArrayList<>();
                                 for (Face face : faces) {
                                     marks.add(new FaceTrackingOverlay.FaceMark(face.getBoundingBox(),
                                             face.getSmilingProbability(), face.getLeftEyeOpenProbability(),
                                             face.getRightEyeOpenProbability(), face.getHeadEulerAngleY()));
                                 }
-                                trackingOverlay.setFaces(marks, imageProxy.getWidth(), imageProxy.getHeight());
+                                trackingOverlay.setFaces(marks, frameWidth, frameHeight);
                                 statusText.setText(faces.isEmpty() ? "Looking for a face…" :
                                         faces.size() + " face tracked • live landmarks active");
-                            }))
-                            .addOnFailureListener(e -> runOnUiThread(() -> statusText.setText("Face tracking error: " + e.getMessage())))
-                            .addOnCompleteListener(task -> { processing = false; imageProxy.close(); });
+                            });
+                            })
+                            .addOnFailureListener(e -> {
+                                if (!destroyed) runOnUiThread(() -> {
+                                    if (!isFinishing() && !isDestroyed()) statusText.setText("Face tracking error: " + e.getMessage());
+                                });
+                            })
+                            .addOnCompleteListener(task -> finishFrame(imageProxy));
+                    } catch (RuntimeException detectorError) {
+                        finishFrame(imageProxy);
+                        if (!destroyed) runOnUiThread(() -> {
+                            if (!isFinishing() && !isDestroyed()) statusText.setText("Could not start face analysis: " + detectorError.getMessage());
+                        });
+                    }
                 });
+                if (destroyed || isFinishing() || isDestroyed()) {
+                    analysis.clearAnalyzer();
+                    return;
+                }
                 provider.unbindAll();
                 provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, preview, analysis);
             } catch (Exception e) {
-                statusText.setText("Could not start camera: " + e.getMessage());
+                if (!destroyed && !isFinishing() && !isDestroyed()) {
+                    statusText.setText("Could not start camera: " + e.getMessage());
+                }
             }
         }, ContextCompat.getMainExecutor(this));
     }
 
     @Override protected void onDestroy() {
-        super.onDestroy();
-        if (detector != null) detector.close();
+        synchronized (frameLifecycleLock) {
+            acceptingFrames = false;
+            destroyed = true;
+            if (activeFrames.get() == 0) closeDetectorOnce();
+        }
         if (cameraExecutor != null) cameraExecutor.shutdown();
+        super.onDestroy();
     }
 }
