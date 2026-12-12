@@ -52,11 +52,14 @@ public class LiveCameraActivity extends AppCompatActivity {
     private final AtomicBoolean detectorClosed = new AtomicBoolean(false);
 
     private void finishFrame(androidx.camera.core.ImageProxy imageProxy) {
-        imageProxy.close();
-        synchronized (frameLifecycleLock) {
-            processing = false;
-            int remaining = activeFrames.decrementAndGet();
-            if (!acceptingFrames && remaining == 0) closeDetectorOnce();
+        try {
+            imageProxy.close();
+        } finally {
+            synchronized (frameLifecycleLock) {
+                processing = false;
+                int remaining = activeFrames.decrementAndGet();
+                if (!acceptingFrames && remaining == 0) closeDetectorOnce();
+            }
         }
     }
 
@@ -121,7 +124,6 @@ public class LiveCameraActivity extends AppCompatActivity {
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build();
                 analysis.setAnalyzer(cameraExecutor, imageProxy -> {
-                    if (imageProxy.getImage() == null) { imageProxy.close(); return; }
                     synchronized (frameLifecycleLock) {
                         if (!acceptingFrames || processing) {
                             imageProxy.close();
@@ -130,13 +132,21 @@ public class LiveCameraActivity extends AppCompatActivity {
                         processing = true;
                         activeFrames.incrementAndGet();
                     }
-                    // Snapshot proxy metadata before asynchronous ML Kit work; the proxy is
-                    // closed in the completion listener and must not be read afterward.
-                    final int frameWidth = imageProxy.getWidth();
-                    final int frameHeight = imageProxy.getHeight();
+                    // Read every ImageProxy field inside the guarded preparation block.
+                    // Even metadata access can fail if the camera invalidates a frame;
+                    // finishFrame must still close it and release the in-flight count.
+                    final int frameWidth;
+                    final int frameHeight;
                     final InputImage image;
                     try {
-                        image = InputImage.fromMediaImage(imageProxy.getImage(), imageProxy.getImageInfo().getRotationDegrees());
+                        android.media.Image mediaImage = imageProxy.getImage();
+                        if (mediaImage == null) {
+                            finishFrame(imageProxy);
+                            return;
+                        }
+                        frameWidth = imageProxy.getWidth();
+                        frameHeight = imageProxy.getHeight();
+                        image = InputImage.fromMediaImage(mediaImage, imageProxy.getImageInfo().getRotationDegrees());
                     } catch (RuntimeException frameError) {
                         finishFrame(imageProxy);
                         if (!destroyed) runOnUiThread(() -> {
