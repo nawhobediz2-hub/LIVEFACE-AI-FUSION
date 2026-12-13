@@ -5,6 +5,7 @@ import android.annotation.SuppressLint;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.ImageView;
@@ -41,6 +42,8 @@ public class LiveCameraActivity extends AppCompatActivity {
     private FaceTrackingOverlay trackingOverlay;
     private TextView statusText;
     private ImageView referenceThumb;
+    // Retain a bounded-size reference bitmap for the forthcoming in-app frame processor.
+    private Bitmap referenceBitmap;
     private ExecutorService cameraExecutor;
     private com.google.mlkit.vision.face.FaceDetector detector;
     private ActivityResultLauncher<String> photoPicker;
@@ -87,10 +90,18 @@ public class LiveCameraActivity extends AppCompatActivity {
         detector = FaceDetection.getClient(options);
 
         photoPicker = registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
-            if (uri == null) return;
-            try (InputStream in = getContentResolver().openInputStream(uri)) {
-                Bitmap bitmap = BitmapFactory.decodeStream(in);
-                if (bitmap != null) referenceThumb.setImageBitmap(bitmap);
+            if (uri == null || destroyed || isFinishing() || isDestroyed()) return;
+            try {
+                Bitmap selected = decodeReferenceBitmap(uri);
+                if (selected == null) {
+                    Toast.makeText(this, "That photo could not be decoded", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                Bitmap previous = referenceBitmap;
+                referenceBitmap = selected;
+                referenceThumb.setImageBitmap(selected);
+                if (previous != null && previous != selected && !previous.isRecycled()) previous.recycle();
+                statusText.setText("Reference photo loaded • ready for alignment prototype");
             } catch (Exception e) {
                 Toast.makeText(this, "Could not open that photo", Toast.LENGTH_SHORT).show();
             }
@@ -101,6 +112,31 @@ public class LiveCameraActivity extends AppCompatActivity {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
                 == PackageManager.PERMISSION_GRANTED) startCamera();
         else requestPermissions(new String[]{Manifest.permission.CAMERA}, 71);
+    }
+
+    /**
+     * Decode a user-selected reference image to a maximum 1024 px edge.
+     * Bounds are read first so a large gallery image is not fully allocated in memory.
+     */
+    private Bitmap decodeReferenceBitmap(Uri uri) throws Exception {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return null;
+            BitmapFactory.decodeStream(in, null, bounds);
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+
+        int sample = 1;
+        while (Math.max(bounds.outWidth / sample, bounds.outHeight / sample) > 1024) {
+            sample *= 2;
+        }
+        BitmapFactory.Options decode = new BitmapFactory.Options();
+        decode.inSampleSize = sample;
+        decode.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            return in == null ? null : BitmapFactory.decodeStream(in, null, decode);
+        }
     }
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
@@ -205,6 +241,9 @@ public class LiveCameraActivity extends AppCompatActivity {
             if (activeFrames.get() == 0) closeDetectorOnce();
         }
         if (cameraExecutor != null) cameraExecutor.shutdown();
+        referenceThumb.setImageDrawable(null);
+        if (referenceBitmap != null && !referenceBitmap.isRecycled()) referenceBitmap.recycle();
+        referenceBitmap = null;
         super.onDestroy();
     }
 }
